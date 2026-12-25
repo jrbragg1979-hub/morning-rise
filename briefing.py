@@ -11,6 +11,7 @@ from weather import get_weather, format_weather
 from calendar_integration import get_todays_events, format_calendar
 from localtime import local_now, local_today
 from warriors import get_todays_game, format_game
+from birthday import get_birthday, format_birthday
 
 
 AUDIO_DIR = Path("audio")
@@ -34,6 +35,10 @@ def compose_briefing(recipient_name=None):
         time_of_day = "evening"
 
     greeting = f"Good {time_of_day}, {name}. It's {day_of_week}, {date_str}."
+
+    # Birthday — sits with the greeting because that is where a wish belongs,
+    # and says nothing on all the other days of the year.
+    birthday_section = format_birthday(get_birthday(name))
 
     # Warriors game day
     game_section = format_game(get_todays_game())
@@ -59,6 +64,8 @@ def compose_briefing(recipient_name=None):
 
     # Assemble — leading pause prevents iOS audio cutoff
     sections = ["...", greeting]
+    if birthday_section:
+        sections.append(birthday_section)
     if game_section:
         sections.append(game_section)
     sections.append(quote_section)
