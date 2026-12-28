@@ -5,7 +5,7 @@ import datetime
 
 import caldav
 
-from localtime import local_now
+from localtime import local_now, speakable_time
 
 
 def get_todays_events():
@@ -48,7 +48,7 @@ def get_todays_events():
                 dtstart = vevent.dtstart.value
 
                 if isinstance(dtstart, datetime.datetime):
-                    time_str = dtstart.strftime("%-I:%M %p")
+                    time_str = speakable_time(dtstart)
                     parsed.append({"time": time_str, "summary": summary})
                 else:
                     # All-day event (date, not datetime)

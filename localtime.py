@@ -41,3 +41,30 @@ def local_now():
 def local_today():
     """The listener's current calendar date."""
     return local_now().date()
+
+
+def speakable_time(dt):
+    """Format a time to be HEARD, not read.
+
+    Everything in this app is spoken aloud, so "6:00 PM" is the wrong string:
+    the engine has to decide what to do with a colon followed by two zeros, and
+    what comes out is a muddled syllable between "six" and "PM" rather than
+    silence. Barbara heard it as "six com PM".
+
+    An exact hour has no minutes worth saying, so do not say them. This is a
+    text problem, not a voice problem -- fixing it at the source means it stays
+    fixed whichever provider renders the audio, which matters because that is
+    about to change.
+
+        6:00 PM  -> "6 PM"
+        12:30 PM -> "12:30 PM"
+        12:00 PM -> "noon"
+        12:00 AM -> "midnight"
+    """
+    if dt.minute == 0:
+        if dt.hour == 12:
+            return "noon"
+        if dt.hour == 0:
+            return "midnight"
+        return dt.strftime("%-I %p")
+    return dt.strftime("%-I:%M %p")

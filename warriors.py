@@ -4,7 +4,7 @@ import os
 import datetime
 import requests
 
-from localtime import local_tz, local_now
+from localtime import local_tz, local_now, speakable_time
 
 
 SCHEDULE_URL = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/{team}/schedule"
@@ -131,7 +131,7 @@ def format_game(game):
     text = intro + matchup
 
     if game.get("time_known"):
-        text += f", tipping off at {tipoff.strftime('%-I:%M %p')}"
+        text += f", tipping off at {speakable_time(tipoff)}"
     else:
         text += ", tip-off time still to be announced"
 
