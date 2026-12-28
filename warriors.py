@@ -33,6 +33,21 @@ _cache = {}
 CACHE_DIR = Path("cache")
 CACHE_DIR.mkdir(exist_ok=True)
 
+# Checked-in schedules, used when the network gives us nothing at all. ESPN
+# refuses Railway's egress addresses -- shared between tenants, so the
+# throttling is not necessarily ours to have earned -- and the disk cache
+# cannot help on a cold start because Railway's filesystem is ephemeral.
+#
+# This is a stopgap shaped like the eventual architecture rather than a
+# one-team patch. When the app supports choosing a team, ONE daily job fetches
+# each league whole -- ESPN returns all 82 games of a season in a single
+# response -- and writes files here. A thousand listeners following thirty
+# teams is still one request a day. Nothing fetches per user, then or now.
+#
+# A seed is ALWAYS treated as stale, so the win-loss record is never read from
+# it. Fixtures keep for a season; a record does not keep for an afternoon.
+SEED_DIR = Path(__file__).parent / "seed"
+
 
 def _schedule(team):
     """Return (payload, stale). Raises only if the network fails AND no copy exists.
@@ -71,6 +86,14 @@ def _schedule(team):
         print(f"Warriors fetch failed ({last_error}); using cached schedule "
               f"from {blob.get('fetched')}")
         return blob["data"], stale
+    except Exception:
+        pass
+
+    seed = SEED_DIR / f"espn-{team}.json"
+    try:
+        data = json.loads(seed.read_text())
+        print(f"Warriors fetch failed ({last_error}); using seeded schedule {seed.name}")
+        return data, True
     except Exception:
         raise last_error
 
