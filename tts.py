@@ -56,14 +56,14 @@ VOICES = (
         name="Warm",
         gender="female",
         description="Soft and unhurried. The current default; Barbara wakes to this.",
-        provider_ids={"openai": "nova"},
+        provider_ids={"openai": "nova", "elevenlabs": ""},
     ),
     Voice(
         id="steady",
         name="Steady",
         gender="male",
         description="Even and plain-spoken.",
-        provider_ids={"openai": "onyx"},
+        provider_ids={"openai": "onyx", "elevenlabs": ""},
     ),
 )
 
@@ -124,11 +124,110 @@ class OpenAITTS:
             raise TTSError(f"{self.name} synthesis failed: {exc}") from exc
 
 
+
+def _wrap_pcm_as_wav(pcm, sample_rate, channels=1, bits=16):
+    """Put a RIFF header on raw PCM.
+
+    ElevenLabs gates wav_* output formats behind a paid tier, but pcm_* is
+    available more widely, and a WAV file is only raw PCM with 44 bytes in front
+    of it. So we ask for PCM and build the header ourselves rather than letting
+    a plan tier decide whether the iOS app can have audio it can play.
+
+    Raw PCM saved with a .wav extension does NOT play -- that is the mistake
+    this function exists to avoid.
+    """
+    import struct
+
+    byte_rate = sample_rate * channels * bits // 8
+    block_align = channels * bits // 8
+    header = b"".join([
+        b"RIFF", struct.pack("<I", 36 + len(pcm)), b"WAVE",
+        b"fmt ", struct.pack("<IHHIIHH", 16, 1, channels,
+                             sample_rate, byte_rate, block_align, bits),
+        b"data", struct.pack("<I", len(pcm)),
+    ])
+    return header + pcm
+
+
+class ElevenLabsTTS:
+    """Chosen for voice quality: this is audio someone hears on waking, every
+    day, and it is the closest thing the app has to a face. Also the only
+    provider with a credible path to literal house voices later, via cloning.
+
+    Deliberately plain `requests` rather than their SDK. The contract here is
+    one POST; an SDK would be another dependency to track for no gain.
+    """
+
+    name = "elevenlabs"
+    base = "https://api.elevenlabs.io/v1"
+
+    # Secondary sources disagree on the current default (eleven_multilingual_v2
+    # vs eleven_flash_v2_5 vs eleven_v3), so it is an env var and the account
+    # gets probed rather than guessed. See check_tts.py.
+    model = os.getenv("ELEVENLABS_MODEL", "eleven_multilingual_v2")
+
+    # PCM rate used when we have to build the WAV header ourselves.
+    pcm_rate = int(os.getenv("ELEVENLABS_PCM_RATE", "24000"))
+
+    def _voice_id(self, voice):
+        """Env wins over the registry, so the two house voices can be chosen
+        without a code change once we have heard them."""
+        env = os.getenv(f"ELEVENLABS_VOICE_{voice.id.upper()}", "").strip()
+        return env or voice.provider_ids.get(self.name, "")
+
+    def synthesize(self, text, voice, speed, fmt):
+        import requests
+
+        key = os.getenv("ELEVENLABS_API_KEY", "").strip()
+        if not key:
+            raise TTSError("ELEVENLABS_API_KEY is not set")
+
+        voice_id = self._voice_id(voice)
+        if not voice_id:
+            raise TTSError(
+                f"voice {voice.id!r} has no elevenlabs id. Set "
+                f"ELEVENLABS_VOICE_{voice.id.upper()} or fill it in tts.VOICES."
+            )
+
+        # Ask for PCM when WAV is wanted, then add the header ourselves. Avoids
+        # depending on a plan tier for the format the iOS alarm needs.
+        wrap_pcm = fmt == "wav"
+        output_format = f"pcm_{self.pcm_rate}" if wrap_pcm else "mp3_44100_128"
+
+        try:
+            r = requests.post(
+                f"{self.base}/text-to-speech/{voice_id}",
+                params={"output_format": output_format},
+                headers={"xi-api-key": key, "Content-Type": "application/json"},
+                json={
+                    "text": text,
+                    "model_id": self.model,
+                    # ElevenLabs has no speed parameter on a par with OpenAI's;
+                    # `speed` under voice_settings is the nearest equivalent.
+                    "voice_settings": {"speed": speed},
+                },
+                timeout=120,
+            )
+        except Exception as exc:
+            raise TTSError(f"{self.name} request failed: {exc}") from exc
+
+        if r.status_code != 200:
+            # Their errors are JSON and say WHY -- quota, bad voice, gated
+            # format -- so surface the body rather than just the status.
+            raise TTSError(
+                f"{self.name} returned {r.status_code}: {r.text[:400]}"
+            )
+
+        audio = r.content
+        return _wrap_pcm_as_wav(audio, self.pcm_rate) if wrap_pcm else audio
+
+
 # Register a new provider here and set TTS_PROVIDER to its key. The contract is
 # one method: synthesize(text, Voice, speed, fmt) -> bytes. Anything that needs
 # more than that does not belong behind this seam.
 PROVIDERS = {
     OpenAITTS.name: OpenAITTS,
+    ElevenLabsTTS.name: ElevenLabsTTS,
 }
 
 

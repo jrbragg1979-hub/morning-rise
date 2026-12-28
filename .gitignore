@@ -6,3 +6,5 @@ __pycache__/
 venv/
 audio/
 *.mp3
+*.wav
+*.part
