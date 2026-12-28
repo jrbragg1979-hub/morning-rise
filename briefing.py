@@ -1,10 +1,11 @@
-"""Composes the morning briefing script and generates audio via OpenAI TTS."""
+"""Composes the morning briefing script and renders it to audio.
+
+Speech synthesis lives in tts.py, behind a provider seam -- nothing here names a
+vendor. See that module for why."""
 
 import os
 import datetime
 from pathlib import Path
-
-from openai import OpenAI
 
 from quotes import get_daily_quote
 from weather import get_weather, format_weather
@@ -12,6 +13,7 @@ from calendar_integration import get_todays_events, format_calendar
 from localtime import local_now, local_today
 from warriors import get_todays_game, format_game
 from birthday import get_birthday, format_birthday
+import tts
 
 
 AUDIO_DIR = Path("audio")
@@ -77,34 +79,36 @@ def compose_briefing(recipient_name=None):
     return "\n\n".join(sections)
 
 
-def generate_audio(text, voice="nova"):
-    """Generate MP3 from text using OpenAI TTS.
+def generate_audio(text, voice=None, fmt=None):
+    """Render the briefing to a file and return its path.
 
-    Voice options: alloy, echo, fable, onyx, nova, shimmer
-    'nova' is warm and friendly — good default for a morning greeting.
+    A thin caller over tts.synthesize(). `voice` is a Morning Rise voice id
+    ("warm", "steady"), never a provider's own name -- see tts.VOICES.
+
+    Default format stays mp3 because app.py serves /today.mp3 and Barbara's
+    Shortcut fetches exactly that. The iOS app will ask for wav instead, which
+    AlarmKit plays directly.
     """
-    client = OpenAI()
-
+    fmt = fmt or tts.DEFAULT_FORMAT
     today_str = local_today().isoformat()
-    output_path = AUDIO_DIR / f"briefing_{today_str}.mp3"
+    output_path = AUDIO_DIR / f"briefing_{today_str}.{fmt}"
 
     # Skip regeneration if today's audio already exists
     if output_path.exists():
         return output_path
 
-    response = client.audio.speech.create(
-        model="tts-1-hd",
-        voice=voice,
-        input=text,
-        response_format="mp3",
-        speed=0.95,  # slightly slower for clarity
-    )
+    audio = tts.synthesize(text, voice_id=voice, fmt=fmt)
 
-    response.stream_to_file(str(output_path))
+    # Write via a temp file and rename. A half-written file still satisfies
+    # exists() above, so a crash mid-write would otherwise serve a truncated
+    # briefing every morning after, and never regenerate it.
+    tmp_path = output_path.with_suffix(output_path.suffix + ".part")
+    tmp_path.write_bytes(audio)
+    tmp_path.replace(output_path)
     return output_path
 
 
-def create_todays_briefing(recipient_name=None, voice="nova"):
+def create_todays_briefing(recipient_name=None, voice=None):
     """Full pipeline: compose text -> generate audio -> return path."""
     text = compose_briefing(recipient_name)
     print(f"--- Briefing Script ---\n{text}\n---")
