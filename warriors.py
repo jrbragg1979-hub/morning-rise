@@ -1,7 +1,11 @@
 """Golden State Warriors schedule lookup using ESPN's public API (no key required)."""
 
 import os
+import json
+import time
 import datetime
+from pathlib import Path
+
 import requests
 
 from localtime import local_tz, local_now, speakable_time
@@ -21,6 +25,54 @@ INTROS = [
 
 # ESPN returns the whole season in one ~1 MB payload, so cache it per day.
 _cache = {}
+
+# ...and keep a copy on disk, because that payload is the WHOLE SEASON -- 82
+# games through April. Yesterday's copy already knows about today's game, so a
+# stale cache is not degraded data here, it is the same data. Only the team's
+# win-loss record goes out of date, and that is handled separately.
+CACHE_DIR = Path("cache")
+CACHE_DIR.mkdir(exist_ok=True)
+
+
+def _schedule(team):
+    """Return (payload, stale). Raises only if the network fails AND no copy exists.
+
+    ESPN's site API is unofficial and rate-limits cloud egress addresses, which
+    are shared -- it returned 403 to Railway while answering the same request
+    from a laptop seconds later. A transient throttle at 06:50 would otherwise
+    cost the whole day's announcement, because the briefing audio is rendered
+    once and cached.
+    """
+    path = CACHE_DIR / f"espn-{team}.json"
+    today = datetime.date.today()
+    last_error = None
+
+    for attempt in range(3):
+        try:
+            resp = requests.get(
+                SCHEDULE_URL.format(team=team),
+                timeout=15,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            try:
+                path.write_text(json.dumps({"fetched": today.isoformat(), "data": data}))
+            except Exception as exc:
+                print(f"Warriors cache write failed (continuing): {exc}")
+            return data, False
+        except Exception as exc:
+            last_error = exc
+            if attempt < 2:
+                time.sleep(2 * (attempt + 1))
+
+    try:
+        blob = json.loads(path.read_text())
+        stale = blob.get("fetched") != today.isoformat()
+        print(f"Warriors fetch failed ({last_error}); using cached schedule "
+              f"from {blob.get('fetched')}")
+        return blob["data"], stale
+    except Exception:
+        raise last_error
 
 
 def _parse_utc(stamp):
@@ -45,17 +97,14 @@ def get_todays_game(now=None):
         return _cache[cache_key]
 
     try:
-        resp = requests.get(
-            SCHEDULE_URL.format(team=team),
-            headers={"User-Agent": "morning-rise/1.0"},
-            timeout=15,
-        )
-        resp.raise_for_status()
-        data = resp.json()
+        data, stale = _schedule(team)
 
         our_team = data.get("team", {}) or {}
         our_id = our_team.get("id")
-        record = our_team.get("recordSummary")
+        # A day-old payload still has the right fixtures but the wrong record.
+        # Saying "they're 16 and 16" when they played last night is worse than
+        # not mentioning it, so drop it rather than risk being wrong out loud.
+        record = None if stale else our_team.get("recordSummary")
 
         game = None
         for event in data.get("events", []):
