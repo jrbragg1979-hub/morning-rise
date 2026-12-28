@@ -33,6 +33,28 @@ def pre_generate_briefing():
         print(f"Error generating briefing: {e}")
 
 
+
+def audio_failure(exc):
+    """Return WHY, not a blank 500.
+
+    This app fails quiet on purpose -- a missing weather section is better than
+    a briefing that does not play. But quiet is the right answer for the
+    LISTENER and the wrong one for whoever has to fix it: a bare 500 page says
+    nothing, and the logs are behind a dashboard that is not always reachable.
+
+    Deliberately narrow: the exception type and its message. TTSError messages
+    name the provider and repeat the provider's own error text, which is what
+    actually identifies the problem. No traceback, no environment.
+    """
+    print(f"[{local_now()}] AUDIO FAILED: {type(exc).__name__}: {exc}")
+    return jsonify({
+        "error": type(exc).__name__,
+        "detail": str(exc)[:400],
+        "provider": os.getenv("TTS_PROVIDER", "openai"),
+        "hint": "run check_tts.py against the same environment",
+    }), 503
+
+
 @app.route("/")
 def index():
     return jsonify({
@@ -53,7 +75,10 @@ def today_audio():
     audio_path = AUDIO_DIR / f"briefing_{today_str}.mp3"
 
     if not audio_path.exists():
-        create_todays_briefing()
+        try:
+            create_todays_briefing()
+        except Exception as exc:
+            return audio_failure(exc)
 
     if audio_path.exists():
         return send_file(
@@ -81,7 +106,10 @@ def today_duration():
     audio_path = AUDIO_DIR / f"briefing_{today_str}.mp3"
 
     if not audio_path.exists():
-        create_todays_briefing()
+        try:
+            create_todays_briefing()
+        except Exception as exc:
+            return audio_failure(exc)
 
     if audio_path.exists():
         try:
@@ -106,7 +134,11 @@ def force_generate():
     if audio_path.exists():
         audio_path.unlink()
 
-    text, path = create_todays_briefing()
+    try:
+        text, path = create_todays_briefing()
+    except Exception as exc:
+        return audio_failure(exc)
+
     return jsonify({
         "status": "generated",
         "text": text,

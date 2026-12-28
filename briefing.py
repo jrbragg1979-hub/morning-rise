@@ -102,7 +102,10 @@ def generate_audio(text, voice=None, fmt=None):
     # Write via a temp file and rename. A half-written file still satisfies
     # exists() above, so a crash mid-write would otherwise serve a truncated
     # briefing every morning after, and never regenerate it.
-    tmp_path = output_path.with_suffix(output_path.suffix + ".part")
+    # Built by hand rather than with with_suffix(): the filename already
+    # contains dots (briefing_2026-12-28.mp3) and suffix juggling there is a
+    # trap not worth stepping near.
+    tmp_path = output_path.parent / (output_path.name + ".part")
     tmp_path.write_bytes(audio)
     tmp_path.replace(output_path)
     return output_path
