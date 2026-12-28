@@ -55,15 +55,15 @@ VOICES = (
         id="warm",
         name="Warm",
         gender="female",
-        description="Soft and unhurried. The current default; Barbara wakes to this.",
-        provider_ids={"openai": "nova", "elevenlabs": ""},
+        description="Knowledgable and professional, unhurried. ElevenLabs 'Matilda'.",
+        provider_ids={"openai": "nova", "elevenlabs": "XrExE9yKIg1WjnnlVkGX"},
     ),
     Voice(
         id="steady",
         name="Steady",
         gender="male",
-        description="Even and plain-spoken.",
-        provider_ids={"openai": "onyx", "elevenlabs": ""},
+        description="Wise, mature and balanced. ElevenLabs 'Bill'.",
+        provider_ids={"openai": "onyx", "elevenlabs": "pqHfZKP75CvOlQylNhV4"},
     ),
 )
 
