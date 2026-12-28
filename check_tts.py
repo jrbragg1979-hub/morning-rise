@@ -14,6 +14,14 @@ never its value.
 import os
 import sys
 
+# app.py loads this, but this script runs on its own, so it has to too --
+# otherwise a key sitting in .env looks like a key that is not set.
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
 
 def _mask(name):
     v = os.getenv(name, "")
