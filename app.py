@@ -147,10 +147,24 @@ def force_generate():
 
 
 def start_scheduler():
-    """Start the daily briefing scheduler."""
+    """Pre-generate the briefing in the small hours, not just before the alarm.
+
+    The iOS app downloads the audio in the background, and iOS performs a
+    discretionary transfer when it feels like it -- preferring a device that is
+    charging and on wifi. That is a phone on a nightstand at 3am. Generating at
+    02:00 turns the window from minutes into hours, which is the whole lever we
+    have over a mechanism we do not control.
+
+    Safe to move only because nothing spoken depends on the moment of generation
+    any more: weather.get_weather() reports today's high and low rather than the
+    current temperature. The one thing that does go stale is the calendar -- an
+    event added after 02:00 will not be in the briefing.
+
+    ALARM_TIME used to be this value. It is no longer read.
+    """
     try:
-        alarm_time = os.getenv("ALARM_TIME", "06:50")
-        hour, minute = map(int, alarm_time.split(":"))
+        generate_time = os.getenv("GENERATE_TIME", "02:00")
+        hour, minute = map(int, generate_time.split(":"))
         scheduler = BackgroundScheduler(timezone=local_tz_name())
         scheduler.add_job(
             pre_generate_briefing,
@@ -160,7 +174,9 @@ def start_scheduler():
             id="daily_briefing",
         )
         scheduler.start()
-        print(f"Daily briefing scheduled for {alarm_time} {local_tz_name()}")
+        print(f"Briefing pre-generation scheduled for {generate_time} {local_tz_name()}")
+        if os.getenv("ALARM_TIME"):
+            print("NOTE: ALARM_TIME is set but no longer used; GENERATE_TIME replaced it.")
     except Exception as e:
         print(f"Scheduler error: {e}")
 
