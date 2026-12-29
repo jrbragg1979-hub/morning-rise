@@ -5,6 +5,8 @@ vendor. See that module for why."""
 
 import os
 import datetime
+import threading
+import uuid
 from pathlib import Path
 
 from quotes import get_daily_quote
@@ -18,6 +20,20 @@ import tts
 
 AUDIO_DIR = Path("audio")
 AUDIO_DIR.mkdir(exist_ok=True)
+
+# Only one render of a given day may be in flight at a time.
+#
+# Two callers reach generate_audio(): the 02:00 scheduler job, and /today.mp3
+# when the file is not there yet. Both fire at 02:00 -- the iOS app asks for
+# the briefing at the same hour the server makes it -- so they genuinely race.
+# Unguarded, both pass the exists() check, both pay ElevenLabs for the same
+# words, and both write the same .part path, where a truncating open() against
+# a write already in progress can leave a hole in the middle of the file.
+#
+# gunicorn runs --workers 1 and APScheduler lives in that same process, so a
+# threading.Lock covers every caller. If the worker count ever goes above 1
+# this stops being sufficient and needs a file lock instead.
+_render_lock = threading.Lock()
 
 
 def compose_briefing(recipient_name=None):
@@ -97,17 +113,28 @@ def generate_audio(text, voice=None, fmt=None):
     if output_path.exists():
         return output_path
 
-    audio = tts.synthesize(text, voice_id=voice, fmt=fmt)
+    with _render_lock:
+        # Re-check inside the lock: the caller we queued behind may have been
+        # rendering this very file, in which case there is nothing left to do.
+        if output_path.exists():
+            return output_path
 
-    # Write via a temp file and rename. A half-written file still satisfies
-    # exists() above, so a crash mid-write would otherwise serve a truncated
-    # briefing every morning after, and never regenerate it.
-    # Built by hand rather than with with_suffix(): the filename already
-    # contains dots (briefing_2026-12-28.mp3) and suffix juggling there is a
-    # trap not worth stepping near.
-    tmp_path = output_path.parent / (output_path.name + ".part")
-    tmp_path.write_bytes(audio)
-    tmp_path.replace(output_path)
+        audio = tts.synthesize(text, voice_id=voice, fmt=fmt)
+
+        # Write via a temp file and rename. A half-written file still satisfies
+        # exists() above, so a crash mid-write would otherwise serve a truncated
+        # briefing every morning after, and never regenerate it.
+        # The temp name carries a uuid so two writers can never share one, and
+        # is built by hand rather than with with_suffix(): the filename already
+        # contains dots (briefing_2026-12-28.mp3) and suffix juggling there is a
+        # trap not worth stepping near.
+        tmp_path = output_path.parent / f"{output_path.name}.{uuid.uuid4().hex}.part"
+        try:
+            tmp_path.write_bytes(audio)
+            tmp_path.replace(output_path)
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
     return output_path
 
 
