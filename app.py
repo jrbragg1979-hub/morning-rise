@@ -57,12 +57,31 @@ def audio_failure(exc):
 
 @app.route("/")
 def index():
+    """Service status, and the two facts an operator actually needs.
+
+    `generate_time` is here because it is set as a Railway variable, and until
+    now the only way to confirm one took effect was to catch the line the
+    scheduler prints at startup -- in a deploy log, which scrolls away. A
+    mistyped variable name fails to a DEFAULT rather than to an error, which is
+    the quietest kind of wrong there is; this makes it a curl instead of a hunt.
+
+    `today_audio_ready` says whether the pre-generation has actually run. False
+    well after generate_time means the phone's overnight download will have to
+    wait on a live render instead of collecting a finished file. Nothing here
+    is user data or a secret: a schedule and a boolean.
+    """
+    today_str = local_today().isoformat()
     return jsonify({
         "service": "Morning Rise",
         "status": "running",
+        "generate_time": os.getenv("GENERATE_TIME", "02:00"),
+        "timezone": local_tz_name(),
+        "local_date": today_str,
+        "today_audio_ready": (AUDIO_DIR / f"briefing_{today_str}.mp3").exists(),
         "endpoints": {
             "/today.mp3": "Today's morning briefing audio",
             "/today/text": "Today's briefing as text (for debugging)",
+            "/today/duration": "Length of today's audio in seconds",
             "/generate": "Force regenerate today's briefing",
         }
     })
